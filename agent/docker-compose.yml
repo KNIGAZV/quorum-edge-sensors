@@ -1,0 +1,35 @@
+# Quorum edge sensor agent.
+#
+# Host networking is required for reliable UDP/MTU checks on the plain path
+# (see docs/ARCHITECTURE.md). The container is read-only, unprivileged and
+# publishes no ports of its own.
+services:
+  sensor:
+    build:
+      context: .
+    image: edge-sensor:local
+    container_name: edge-sensor
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    env_file:
+      - .env
+    environment:
+      SENSOR_TOKEN_FILE: /etc/edge-sensor/token
+      STATE_DIR: /var/lib/edge-sensor
+    volumes:
+      - /etc/edge-sensor/token:/etc/edge-sensor/token:ro
+      - /var/lib/edge-sensor:/var/lib/edge-sensor
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
