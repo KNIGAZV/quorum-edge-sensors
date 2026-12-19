@@ -26,6 +26,7 @@ MAX_BODY_BYTES = 1_048_576
 def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
     class HubHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 15
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
@@ -41,6 +42,9 @@ def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if int(status) >= 400:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             for k, v in (extra_headers or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -53,6 +57,8 @@ def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
             return storage.auth_sensor(auth[7:].strip())
 
         def _read_json(self) -> dict[str, Any] | None:
+            if self.headers.get("Transfer-Encoding"):
+                return None
             raw_len = self.headers.get("Content-Length") or "0"
             try:
                 length = int(raw_len)
@@ -61,6 +67,8 @@ def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
             if length < 0 or length > MAX_BODY_BYTES:
                 return None
             raw = self.rfile.read(length) if length else b"{}"
+            if length and len(raw) < length:
+                return None
             try:
                 obj = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -113,15 +121,23 @@ def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/v1/heartbeat":
-                boot_id = str(payload.get("boot_id") or "").strip()
-                if not boot_id:
+                boot_id = payload.get("boot_id")
+                agent_version = payload.get("agent_version")
+                config_rev = payload.get("config_rev")
+                if not isinstance(boot_id, str) or not boot_id.strip() or len(boot_id) > 128:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "boot_id required"})
+                    return
+                if agent_version is not None and (not isinstance(agent_version, str) or len(agent_version) > 64):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid agent_version"})
+                    return
+                if config_rev is not None and (not isinstance(config_rev, str) or len(config_rev) > 64):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid config_rev"})
                     return
                 resp = storage.record_heartbeat(
                     sensor["sensor_id"],
-                    boot_id=boot_id,
-                    agent_version=payload.get("agent_version"),
-                    config_rev=payload.get("config_rev"),
+                    boot_id=boot_id.strip(),
+                    agent_version=agent_version,
+                    config_rev=config_rev,
                 )
                 self._send_json(HTTPStatus.OK, resp)
                 return
@@ -133,16 +149,19 @@ def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
                     "cycle_id",
                     "config_rev",
                     "task_id",
-                    "target_id",
-                    "check",
-                    "path",
                     "measured_at",
                     "outcome",
                 )
                 if any(k not in payload for k in required):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing fields"})
                     return
+                if payload["outcome"] not in ("ok", "fail", "skipped"):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid outcome"})
+                    return
                 status_tag, resp = storage.record_result(sensor["sensor_id"], payload)
+                if status_tag == "invalid":
+                    self._send_json(HTTPStatus.BAD_REQUEST, resp)
+                    return
                 if status_tag == "conflict":
                     self._send_json(HTTPStatus.CONFLICT, resp)
                     return
@@ -157,6 +176,7 @@ def make_handler(storage: HubStorage) -> type[BaseHTTPRequestHandler]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Quorum Edge Sensor Hub")
     parser.add_argument("--db", default="hub.sqlite3", help="SQLite database path")
+    parser.add_argument("--config", metavar="FILE", help="Load active config JSON file on startup")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address")
     parser.add_argument("--port", type=int, default=8080, help="Listen port")
     parser.add_argument("--register", metavar="SENSOR_ID", help="Register a sensor and print token")
@@ -168,6 +188,9 @@ def main() -> None:
     args = parser.parse_args()
 
     storage = HubStorage(args.db)
+    if args.config:
+        with open(args.config, "r", encoding="utf-8") as fh:
+            storage.set_active_config(json.load(fh))
     if args.register:
         sensor, token = storage.register_sensor(
             args.register,

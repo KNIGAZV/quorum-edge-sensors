@@ -5,7 +5,7 @@ lose an accepted result.  The queue is bounded by both item count and byte size;
 on overflow the oldest entries are removed and ``dropped_count`` grows.
 
 Heartbeats are intentionally *not* stored here: only measurement results enter
-the queue (see the contract, "Heartbeat не ставится в очередь").  Original
+the queue (heartbeats are never queued).  Original
 ``result_id`` and ``measured_at`` are preserved verbatim, so a delayed delivery
 still carries the identifiers of the measurement itself.
 """

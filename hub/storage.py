@@ -168,6 +168,9 @@ CREATE INDEX IF NOT EXISTS idx_results_sensor_measured
 CREATE INDEX IF NOT EXISTS idx_results_target_measured
     ON results(target_id, measured_at);
 
+CREATE INDEX IF NOT EXISTS idx_results_measured
+    ON results(measured_at);
+
 CREATE TABLE IF NOT EXISTS incidents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     incident_key TEXT NOT NULL,
@@ -320,13 +323,19 @@ class HubStorage:
             if sensor.get("config_override_json")
             else {}
         )
-        # Renew expires_at when past half TTL so long-running sensors never stall on 304.
+        # Renew expires_at when past half TTL and persist it so ETag stays stable.
         existing_exp = parse_rfc3339(cfg.get("expires_at"))
         renew_window = dt.timedelta(seconds=DEFAULT_CONFIG_TTL_SECONDS // 2)
         if existing_exp is None or existing_exp <= now + renew_window:
-            cfg["expires_at"] = isoformat(
-                now + dt.timedelta(seconds=DEFAULT_CONFIG_TTL_SECONDS)
-            )
+            new_exp = isoformat(now + dt.timedelta(seconds=DEFAULT_CONFIG_TTL_SECONDS))
+            cfg["expires_at"] = new_exp
+            base["expires_at"] = new_exp
+            with self._lock:
+                self._conn.execute(
+                    "UPDATE config_revs SET payload_json = ? WHERE config_rev = ?",
+                    (canonical_json(base), cfg["config_rev"]),
+                )
+                self._conn.commit()
         cfg["traffic_limit_bytes_day"] = int(
             override.get("traffic_limit_bytes_day")
             or sensor.get("traffic_limit_bytes_day")
@@ -381,7 +390,30 @@ class HubStorage:
                 )
             self._conn.commit()
             active = self.get_active_config_rev()
-            return {"config_rev": active["config_rev"], "server_time": now_s}
+            return {
+                "config_rev": active["config_rev"],
+                "server_time": now_s,
+                "recheck_ids": [],
+            }
+
+    def _resolve_task_meta(
+        self, sensor_id: str, task_id: str
+    ) -> dict[str, Any] | None:
+        cfg = self.get_active_config_rev()
+        row = self._conn.execute(
+            "SELECT config_override_json FROM sensors WHERE sensor_id = ?",
+            (sensor_id,),
+        ).fetchone()
+        override = (
+            json.loads(row["config_override_json"])
+            if row and row["config_override_json"]
+            else {}
+        )
+        tasks = override.get("tasks") if isinstance(override.get("tasks"), list) else cfg.get("tasks") or []
+        for task in tasks:
+            if isinstance(task, dict) and task.get("task_id") == task_id:
+                return task
+        return None
 
     def record_result(
         self,
@@ -391,10 +423,28 @@ class HubStorage:
     ) -> tuple[str, dict[str, Any]]:
         """Persist one measurement idempotently.
 
-        Returns ('accepted' | 'duplicate' | 'conflict', body).
+        Returns ('accepted' | 'duplicate' | 'conflict' | 'invalid', body).
         """
         now = now or utcnow()
         result_id = str(record["result_id"])
+        try:
+            cycle_id = int(record["cycle_id"])
+        except (TypeError, ValueError):
+            return "invalid", {"error": "cycle_id must be an integer"}
+        task_id = str(record["task_id"])
+        target_id = record.get("target_id")
+        check_type = record.get("check")
+        path = record.get("path")
+        if not (target_id and check_type and path):
+            meta = self._resolve_task_meta(sensor_id, task_id)
+            if meta is None:
+                return "invalid", {"error": f"unknown task_id: {task_id}"}
+            target_id = target_id or meta.get("target_id")
+            check_type = check_type or meta.get("check")
+            path = path or meta.get("path")
+        if not (target_id and check_type and path):
+            return "invalid", {"error": "missing target_id/check/path"}
+
         p_hash = hashlib.sha256(canonical_json(record).encode("utf-8")).hexdigest()
         with self._lock:
             existing = self._conn.execute(
@@ -403,7 +453,7 @@ class HubStorage:
             ).fetchone()
             if existing is not None:
                 if existing["payload_hash"] == p_hash:
-                    return "duplicate", {"accepted": True, "result_id": result_id}
+                    return "duplicate", {"status": "duplicate", "result_id": result_id}
                 return "conflict", {"error": "conflicting duplicate result_id"}
 
             self._conn.execute(
@@ -418,12 +468,12 @@ class HubStorage:
                     sensor_id,
                     result_id,
                     str(record["boot_id"]),
-                    int(record["cycle_id"]),
+                    cycle_id,
                     str(record["config_rev"]),
-                    str(record["task_id"]),
-                    str(record["target_id"]),
-                    str(record["check"]),
-                    str(record["path"]),
+                    task_id,
+                    str(target_id),
+                    str(check_type),
+                    str(path),
                     record.get("route_key"),
                     str(record["measured_at"]),
                     isoformat(now),
@@ -443,7 +493,7 @@ class HubStorage:
                     (sensor_id, str(record["boot_id"])),
                 )
             self._conn.commit()
-            return "accepted", {"accepted": True, "result_id": result_id}
+            return "accepted", {"status": "accepted", "result_id": result_id}
 
     def list_sensors(self) -> list[dict[str, Any]]:
         with self._lock:

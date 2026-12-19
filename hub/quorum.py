@@ -223,11 +223,12 @@ def evaluate_quorum(
 
         quorum_fail = _shared_window(fail_groups, interval_s, now)
         quorum_ok = _shared_window(ok_groups, interval_s, now)
+        failing_isps = {g["isp"] for g in fail_groups}
         isp_limited = bool(
             quorum_fail
             and len(fail_groups) >= MIN_INDEPENDENT_GROUPS
-            and len({g["isp"] for g in fail_groups}) == 1
-            and len(ok_groups) >= 1
+            and len(failing_isps) == 1
+            and any(g["isp"] not in failing_isps for g in ok_groups)
         )
 
         if meta["path"] != "plain" and quorum_fail:

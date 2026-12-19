@@ -518,7 +518,7 @@ def parse_remote_config(payload: Any, now: datetime | None = None) -> RemoteConf
         tasks[task.task_id] = task
 
     # Control references must exist and controls must not have controls of
-    # their own ("пуст у самих контролей"); that also rules out cycles.
+    # Controls must have an empty control_ids list, which also rules out cycles.
     for task in tasks.values():
         for control_id in task.control_ids:
             if control_id not in tasks:

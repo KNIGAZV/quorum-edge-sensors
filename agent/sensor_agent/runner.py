@@ -52,7 +52,7 @@ from .transport import (
     Backoff,
     ConflictError,
     InvalidRecordError,
-    NlClient,
+    HubClient,
     ProtocolError,
     RateLimited,
     ServerUnavailable,
@@ -105,7 +105,7 @@ class SensorRunner:
         self.budget = TrafficBudget(
             0, local.state_dir / BUDGET_FILE_NAME
         )  # real limit arrives with the first config
-        self.client = NlClient(
+        self.client = HubClient(
             local.hub_urls,
             local.sensor_token,
             timeout=local.request_timeout_s,

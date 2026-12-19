@@ -679,8 +679,11 @@ def _read_http_body(
                 raise CheckFailure("http_status") from None
             if size <= 0:
                 break
-            data = take(size)
-            body += data[: max(0, limit - len(body))]
+            remaining = max(0, limit - len(body))
+            if size > remaining:
+                body += take(remaining)
+                break
+            body += take(size)
             take(2)  # CRLF after the chunk payload
     elif "content-length" in headers:
         try:
@@ -1609,7 +1612,7 @@ def check_udp_control(
     else:
         # Any answer proves the UDP path end to end; the payload is opaque.
         make_payload = lambda index: (  # noqa: E731
-            b"TXPD" + struct.pack("!I", index),
+            b"ESPD" + struct.pack("!I", index),
             b"",
         )
         match = lambda answer, marker: True  # noqa: E731

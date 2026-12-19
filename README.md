@@ -29,8 +29,11 @@ Monitoring a service or VPN from a single host produces constant false alarms wh
 
 ```bash
 python3 -m hub.server --db hub.sqlite3 --register sensor-a --isp isp-a --region r1
-python3 -m hub.server --db hub.sqlite3 --host 0.0.0.0 --port 8080
+python3 -m hub.server --db hub.sqlite3 --host 127.0.0.1 --port 8080
+# Optional: load custom tasks/profiles from JSON via --config config.json
 ```
+
+Place a TLS reverse proxy (such as Caddy or nginx) in front of the hub when accepting remote sensors over HTTPS.
 
 Check quorum status and Prometheus metrics:
 
@@ -42,7 +45,10 @@ curl -s http://127.0.0.1:8080/metrics
 ### 2. Run a Wired Sensor (Docker)
 
 ```bash
-# Put the token from --register into /etc/edge-sensor/token (chmod 600)
+# Create token file and state directory owned by the container user (UID 10001)
+sudo install -d -o 10001 -g 10001 -m 0750 /etc/edge-sensor /var/lib/edge-sensor
+# Write the token printed by --register into /etc/edge-sensor/token (chmod 600, chown 10001:10001)
+
 cd agent
 docker build -t edge-sensor:local .
 HUB_URLS="https://hub1.example.com,https://hub2.example.com" docker compose up -d

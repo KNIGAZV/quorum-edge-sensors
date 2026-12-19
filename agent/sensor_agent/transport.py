@@ -155,7 +155,7 @@ class Backoff:
 # ---------------------------------------------------------------------------
 
 
-class NlClient:
+class HubClient:
     """Minimal, dependency-free hub client with node failover."""
 
     def __init__(
@@ -186,7 +186,7 @@ class NlClient:
         self._preferred = 0
 
     def __repr__(self) -> str:  # never leak the token
-        return f"NlClient(urls={self._urls!r}, token=<redacted>)"
+        return f"HubClient(urls={self._urls!r}, token=<redacted>)"
 
     @property
     def urls(self) -> tuple[str, ...]:

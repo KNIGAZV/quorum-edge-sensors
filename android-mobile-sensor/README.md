@@ -28,7 +28,7 @@ Why this matters:
 
 ## Setup Outline
 
-1. Prepare a minimal Debian `arm64` chroot at `/data/linux-chroot` with `python3` and `setpriv`.
+1. Prepare a minimal Debian `arm64` chroot at `/data/linux-chroot` with `python3`, `setpriv`, `setsid`, and `getent` (standard `util-linux` + `libc-bin`). On the Android host side, `ip`, `iptables`, `pgrep`, `awk`, and `grep` are used (available in standard Android Toybox / Magisk environments).
 2. Inside the chroot, create UID `2990` (`sensor`) and group `3003` (`inet`):
    ```sh
    echo 'sensor:x:2990:' >> /data/linux-chroot/etc/group
