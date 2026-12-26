@@ -1,6 +1,6 @@
 [project]
 name = "quorum-edge-sensors"
-version = "0.1.0"
+version = "1.0.0"
 description = "Distributed quorum network monitoring with Docker and Android cellular sensors"
 readme = "README.md"
 license = { text = "MIT" }

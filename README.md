@@ -27,6 +27,25 @@ Monitoring a service or VPN from a single host produces constant false alarms wh
 
 ### 1. Run the Hub
 
+#### Option A: Full stack (Hub + Prometheus + Grafana)
+
+```bash
+docker compose up -d
+```
+
+- Hub API: `http://127.0.0.1:8080/v1/status`
+- Metrics: `http://127.0.0.1:8080/metrics`
+- Prometheus: `http://127.0.0.1:9090`
+- Grafana: `http://127.0.0.1:3000` (default login `admin` / `admin`; override with `GRAFANA_ADMIN_PASSWORD`)
+
+Register a sensor inside the running hub container:
+
+```bash
+docker compose exec hub python3 -m hub.server --db /data/hub.sqlite3 --register sensor-a --isp isp-a --region r1
+```
+
+#### Option B: Standalone Python process
+
 ```bash
 python3 -m hub.server --db hub.sqlite3 --register sensor-a --isp isp-a --region r1
 python3 -m hub.server --db hub.sqlite3 --host 127.0.0.1 --port 8080
